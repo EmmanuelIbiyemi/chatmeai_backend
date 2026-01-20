@@ -11,6 +11,8 @@ import datetime as date
 
 # --- This is for the password encryption
 from flask_bcrypt import Bcrypt
+from cloneGpt.backend.modelsdb.db_tables import User
+from index import db_table
 
 
 # from connection import 
@@ -50,17 +52,13 @@ class Confirmers:
 # confirmers = Confirmers()
 RANDOM_SIZE: int=20
 
+class Confirmers:
+    def __init__(self):
+        self.username: str = ""
+        self.mail: str = ""
+        self.password_confirm: str = ""
 
-# @app.before_request
-# def init_request_globals():
-#     """
-#     Ensure request-scoped globals exist on g so handlers can read/write
-#     without relying on module-level variables.
-#     """
-#     g.username = ""
-#     g.mail = ""
-#     g.password_confirm = ""
-
+confirmers = Confirmers()
 #--- This is the regex function for looping and check if the email ends with @gmail.com
 def emailchecker(email: str):
     check : bool = False
@@ -106,80 +104,65 @@ def passwordcheck(password_check: str):
 @app.route("/register" , methods=["POST"])
 def register():
 
-    connect = conn
-    
-    cur = connect.cursor()
-
     data = request.get_json(cache=True)
     inpusername = data.get("username")
-    # inpdate = str(data.get("dataofbirth"))
+    inpdate = str(data.get("dataofbirth"))
     inpemail = data.get("email")
     inppassword = data.get("password")
-
-    # profile_url = data.get("profileurl")
-    # cover_url = data.get("coverurl")
     
-
-    validemail = emailchecker(inpemail)
-    validname = usernamechecker(inpusername)
-    validpassword = passwordcheck(inppassword)
+    check: bool 
+    emailchecker(inpemail)
+    usernamechecker(inpusername)
+    passwordcheck(inppassword)
 
     encryp_pass= bcrypt.generate_password_hash(password=inppassword).decode("utf-8")
     random_id = str(uuid.uuid4())
     print("This is the random id", random_id)
-    # print("This is the email", Confirmers.username)
 
-    # if Confirmers.username == "" :
-    #     return {"Sorry your username is null": 310}
-    # elif Confirmers.mail == "":
-    #     return {"Sorry your Email is null": 311}
-    # elif Confirmers.password_confirm == "":
-    #     return {"Sorry your Password is null": 312}
-    if not (validemail and validname and validpassword):
-        errors = {}
-        if not validname:
-            errors["username"] = "Invalid username (min 5 chars)"
-            return jsonify({"status": "error", "errors": errors}), 400
-        if not validemail:
-            errors["email"] = "Invalid email or too short"
-            return jsonify({"status": "error", "errors": errors}), 400
-        if not validpassword:
-            errors["password"] = "Password must be > 8 chars"
-            return jsonify({"status": "error", "errors": errors}), 400
-        return jsonify({"status": "error", "errors": errors}), 400
+    if confirmers.username == "" :
+        return {"Sorry your username is null": 310}
+    elif confirmers.mail == "":
+        return {"Sorry your Email is null": 311}
 
+    # otp_gen = random.randint(100000, 999999)
+    # g['randotp'] = otp_gen
 
     try:
-        if connect.closed:
-            connect = get_Connection()
-            cur = connect.cursor()
+        mail = confirmers.mail
+       
+        new_user = User(
+            id=random_id,
+            username=confirmers.username,
+            email=mail,
+            dob=inpdate,
+            passwordacc=encryp_pass,
+           
+        )
 
-        if not connect.closed:
-            if (validemail and validname and validpassword) == True:
-                cur.execute("""INSERT INTO chatmeusers (id , username , email , password)
-                            VALUES (%s , %s , %s , %s ) """,
-                            (random_id , inpusername , inpemail , encryp_pass))
+        db_table.session.add(new_user)
+        db_table.session.commit()
 
-                print("Username:", inpusername)
-                print("Mail: ", inpemail)
-                print("date: ", date)
+        print("Username:", confirmers.username)
+        print("Mail: ", mail)
+        print("date: ", date)
+        
 
-        return jsonify({"status": "success", "username": inpusername, "email": inpemail , "password": encryp_pass})
-
+        return jsonify({"status": "success", "username": confirmers.username, "email": confirmers.mail , "password": encryp_pass})
+    
     except psycopg2.IntegrityError as error:
+        db_table.session.rollback()
         if "duplicate key value violates unique constraint" in str(error):
-            return {"User Email Exist Already": 500}
+            return jsonify({"message": "User Email Exist Already"}), 500
         else :
             return jsonify({"error": f"Database integrity error: {str(error)}"}), 400
     except Exception as e:
+        db_table.session.rollback()
+        ok, msg = emailchecker(inpemail)
+        if not ok:
+            return jsonify({"message": str(msg)}), 500
+        if "(psycopg2.errors.UniqueViolation) duplicate key value violates unique constraint" in str(e):
+            return jsonify({"message": "User Email Exist Already"}), 500
         return jsonify({"error": f"Error from the tweet Backend: {str(e)}"}), 500
-
-    finally:
-        try:
-            conn.commit()
-        except Exception as error:
-            return jsonify({"Commit Error 500":"Back"}), 500
-  
 
 #--- I kept this for so i can use python command to run it ---
 if __name__ == "__main__":

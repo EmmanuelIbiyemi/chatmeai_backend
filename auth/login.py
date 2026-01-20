@@ -5,8 +5,9 @@ from functools import wraps
 import jwt
 from datetime import timedelta, timezone , datetime
 
-
-
+from index import db_table
+from modelsdb.db_tables import User
+    
 ### for the bycrpt
 from flask_bcrypt import Bcrypt
 
@@ -14,8 +15,6 @@ import psycopg2
 import os
 from dotenv import load_dotenv
 
-#-- This is for the getting the connection
-# from connection import connect_db
 
 
 load_dotenv()
@@ -131,7 +130,6 @@ def token_required(f):
 @app.route("/login" , methods=["POST"])
 def logindb():
 
-    cur = conn.cursor()
     data = request.get_json(force=True, cache=True )
 
     #--- To get the values of email and password
@@ -139,88 +137,73 @@ def logindb():
     password = data.get("password")
 
 
-    validemail = emailchecker(email=email)
-    validpass = passwordcheck(password_check=password)
+    emailchecker(email=email)
+    passwordcheck(password_check=password)
 
     # print("Password",confirmers.confirm_hash)
 
     try:
-        if getattr(conn, "closed", False):
-            new_conn = get_Connection()
-            cur = new_conn.cursor()
-        else:
-            cur = conn.cursor()
+        print("Email",confirmers.mail)
 
-        # if ( validemail and validpass) != True:
-        if not validemail:
-            return jsonify({"Error":"Invalid Email Format"}), 400
-        if not validpass:
-            return jsonify({"Error":"Password must be 8char long"}), 400  
+        # cur.execute("""SELECT username , passwordacc , email FROM x_db WHERE email=%s""",
+        #             (confirmers.mail,))
+        
+        # result = cur.fetchone()
+
+        user = db_table.session.query(
+            User.username,
+            User.passwordacc,
+            User.email
+        ).filter(User.email == confirmers.mail).first()
+
+        # conn.commit()
+        #--- This is to assign the username to the logged in one
+        confirmers.username = user[0]
+        confirmers.confirm_hash = user[1]
+
+        token = jwt.encode({
+                            'email': confirmers.mail, 
+                            'exp': datetime.now(timezone.utc) + timedelta(minutes=45)
+                            },
+                            app.config['SECRET_KEY'], 
+                            algorithm="HS256")
+        if isinstance(token, bytes):
+            token = token.decode('utf-8')
+        
+        response = make_response(jsonify({'message': 'Login successful'}), 200)
+        response.set_cookie('jwt_token', token, 
+                            httponly=True, 
+                            max_age=2700,
+                            secure=True,
+                            samesite='Lax')
         
 
-        if ( validemail and validpass) == True:
-            cur.execute("""SELECT username , password , email FROM chatmeusers WHERE email=%s""",
-                        (email,))
-            result = cur.fetchone()
-            #--- This is to assign the username to the logged in one
-            # username = result[0]
-            confirm_hash = result[1]
-            # user_mail = result[2]
+        # return token
+        
+        password_match = bcrypt.check_password_hash(pw_hash=confirmers.confirm_hash , password=confirmers.password_confirm)
 
-            token = jwt.encode({
-                                'email': email, 
-                                'exp': datetime.now(timezone.utc) + timedelta(minutes=45)
-                                },
-                                app.config['SECRET_KEY'], 
-                                algorithm="HS256")
-            if isinstance(token, bytes):
-                token = token.decode('utf-8')
-            
-            response = make_response(jsonify({'message': 'Login successful'}), 200)
-            response.set_cookie('jwt_token', token, 
-                                httponly=True, 
-                                max_age=2700,
-                                secure=True,
-                                samesite='Lax')
-            
-
-            # return token
-            
-            password_match = bcrypt.check_password_hash(pw_hash=confirm_hash , password=password)
-
-            # print("Hashed Password: ", confirmers.confirm_hash)
-            if result and password_match:
-                return {
-                        'user':{
-                        'username':result[0],
-                        'email': result[2], 
-                        },
-                        'Welcome Back':200,
-                        'token':token,
-                    }
-                # return {"result": result} , 200
-
-            elif not result or not password_match:
-                return jsonify({"Error":"Wrong User Infomation"}),404
-            elif not result:
-                return jsonify({"Error":"User not found"}),500
-            else :
-                return jsonify({"Error":"Error in backendcodebase"}), 500
-
-
-        return jsonify({"Error":"Invalid Email or Password"}), 400
+        # print("Hashed Password: ", confirmers.confirm_hash)
+        if user and password_match:
+            return {
+                    'user':{
+                    'username':user[0],
+                    'email': user[2], 
+                    },
+                    'Welcome Back':200,
+                    'token':token,
+                   }
+        elif not user or not password_match:
+            return jsonify({"Error":"Wrong User Infomation"}),404
+        elif not user:
+            return jsonify({"Error":"User not found"}),500
+        else :
+            return jsonify({"Error":"Error in backendcodebase"}), 500
 
     except Exception as e:
-        if str(e).__contains__("'NoneType' object is not subscriptable"):
-            return jsonify({"Error":"kindly signup"}), 400
-        return (f"fatal Error when selecting {str(e)}")
-        # print("error")
-
-    finally:
-        try:
-            conn.commit()
-        except Exception as cleanup_error:
-            return jsonify({"Error": f"{str(cleanup_error)}"}), 500
+        db_table.session.rollback()
+        if "object is not subscriptable" in str(e):
+            return ({"Error": "Invalid data format", "message":"User Not found"}), 400
+        return (f"fatal Error when selecting {str(e)}"), 500
 
 
 if __name__ == "__main__":
